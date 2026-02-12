@@ -1,0 +1,19 @@
+path: /workspace/dataset
+train: images/train
+val: images/val
+
+names:
+  0: Normal cell
+  1: Macrocyte
+  2: Microcyte
+  3: Spherocyte
+  4: Target cell
+  5: Stomatocyte
+  6: Ovalocyte
+  7: Teardrop
+  8: Burr cell
+  9: Schistocyte
+  10: Uncategorised
+  11: Hypochromia
+  12: Elliptocyte
+
