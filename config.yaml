@@ -1,0 +1,159 @@
+# RBC Cell Segmentation - Optimized Configuration
+# Fixed parameters for better mask precision and detection
+
+# Dataset Paths
+dataset:
+  path: "/workspace/dataset"
+  train: "images/train"
+  val: "images/val"
+  test: "images/test_unlabeled"
+  yaml: "rbc.yaml"
+
+# Model Configuration
+model:
+  name: "yolov8x-seg.pt"  # Largest, most accurate YOLO segmentation model
+  imgsz: 896               # Higher resolution for better mask precision
+  device: 0                # GPU device (0 for first GPU)
+  pretrained: true         # Use pretrained weights
+  resume: false           # Resume from checkpoint
+
+# Training Hyperparameters
+training:
+  epochs: 300              # Optimized epochs for good convergence
+  batch: 4                 # Batch size (adjust based on GPU memory)
+  patience: 100            # Early stopping patience
+  workers: 0               # Number of data loader workers (0 to avoid shared memory issues)
+  optimizer: "AdamW"      # AdamW for better convergence
+  lr0: 0.0001             # Lower learning rate for better fine-tuning
+  lrf: 0.01                # Final learning rate (fraction of lr0)
+  momentum: 0.937          # SGD momentum
+  weight_decay: 0.0005     # Weight decay
+  warmup_epochs: 5.0       # Warmup epochs
+  warmup_momentum: 0.8     # Warmup momentum
+  
+  # Loss gains - Balanced for better segmentation
+  box: 7.5                 # Box loss gain
+  cls: 1.5                 # Class loss gain (increased for better classification)
+  dfl: 1.5                 # Distribution focal loss gain
+  
+  close_mosaic: 20        # Close mosaic in last N epochs
+  amp: true                # Mixed precision training (FP16)
+
+  # Fixed scale (no multi-scale to avoid inconsistent mask sizes)
+  scales:
+    - 1.0
+
+# Class Weights (for imbalanced dataset)
+class_weights:
+  0: 1.0   # Normal cell
+  1: 2.0   # Macrocyte
+  2: 2.0   # Microcyte
+  3: 2.0   # Spherocyte
+  4: 2.0   # Target cell
+  5: 2.0   # Stomatocyte
+  6: 2.0   # Ovalocyte
+  7: 2.0   # Teardrop
+  8: 2.0   # Burr cell
+  9: 3.0   # Schistocyte (rare but critical)
+  10: 1.5  # Uncategorised
+  11: 2.0  # Hypochromia
+  12: 2.0  # Elliptocyte
+
+# Augmentation Settings - REDUCED for cleaner mask boundaries
+augmentation:
+  hsv_h: 0.01      # Minimal HSV-Hue augmentation
+  hsv_s: 0.3        # Minimal HSV-Saturation augmentation
+  hsv_v: 0.2        # Minimal HSV-Value augmentation
+  degrees: 0.0      # No rotation (cells have preferred orientation)
+  translate: 0.05   # Minimal translation
+  scale: 0.2        # Minimal scaling variation
+  shear: 0.0        # No shear
+  flipud: 0.0       # No vertical flip
+  fliplr: 0.5       # Horizontal flip only
+  mosaic: 0.0       # DISABLED - causes inconsistent mask sizes
+  mixup: 0.0       # DISABLED - causes confusion
+  copy_paste: 0.0  # DISABLED - causes duplicate annotations
+
+# Output Settings
+output:
+  project: "runs/segment"
+  name: "train"
+  save_period: 50   # Save checkpoint every N epochs
+  save_json: true   # Save results to JSON
+  plots: true       # Save training plots
+  save_txt: true    # Save predictions to text files
+  save_conf: true   # Save confidence scores
+
+# Inference Settings - OPTIMIZED for maximum cell detection
+inference:
+  conf_thres: 0.15   # Lower threshold to catch more cells
+  iou_thres: 0.25    # Lower IoU to allow overlapping detections
+  max_det: 1000      # Max detections per image (more cells)
+  imgsz: 896         # Same as training for consistency
+  agnostic_nms: true  # Class-agnostic NMS for better overlap handling
+  retina_masks: false # Use raw masks (not expanded)
+  
+  # Multi-scale detection settings
+  multi_scale:
+    enabled: true     # Enable multi-scale inference
+    scales: [640, 896, 1280]  # Image sizes to try
+    merge_method: "nms"  # How to merge detections from different scales
+  
+  # Secondary detection pass
+  secondary_pass:
+    enabled: true     # Enable secondary detection pass
+    conf_thres: 0.03  # Very low threshold for missed cells
+    iou_thres: 0.15   # Very low IoU for overlapping
+    coverage_threshold: 0.3  # Max coverage by existing detections to trigger second pass
+  
+  # Mask refinement
+  mask_refinement:
+    enabled: true     # Enable mask clipping to bboxes
+    morphological: true  # Apply morphological cleanup
+    min_mask_area: 50    # Minimum mask area (pixels)
+  
+  # Confidence boosting
+  confidence_boost:
+    enabled: true     # Enable confidence boosting
+    fill_ratio_boost: true  # Boost based on mask fill ratio
+    min_fill_ratio: 0.3    # Minimum fill ratio for boost
+    max_boost: 1.5         # Maximum boost multiplier
+  
+  # Watershed separation for clumped cells
+  watershed:
+    enabled: true     # Enable watershed for clumped cells
+    min_distance: 5   # Minimum distance between cell centers
+    threshold: 0.5    # Watershed threshold
+
+# Class Names (13 RBC types)
+class_names:
+  0: "Normal cell"
+  1: "Macrocyte"
+  2: "Microcyte"
+  3: "Spherocyte"
+  4: "Target cell"
+  5: "Stomatocyte"
+  6: "Ovalocyte"
+  7: "Teardrop"
+  8: "Burr cell"
+  9: "Schistocyte"
+  10: "Uncategorised"
+  11: "Hypochromia"
+  12: "Elliptocyte"
+
+# Colors for visualization (BGR format)
+colors:
+  0: [0, 255, 0]    # Green - Normal
+  1: [255, 0, 0]    # Blue - Macrocyte
+  2: [0, 0, 255]    # Red - Microcyte
+  3: [255, 255, 0]  # Cyan - Spherocyte
+  4: [0, 255, 255]  # Yellow - Target cell
+  5: [255, 0, 255]  # Magenta - Stomatocyte
+  6: [128, 0, 128]  # Purple - Ovalocyte
+  7: [0, 128, 128]  # Teal - Teardrop
+  8: [128, 128, 0]  # Olive - Burr cell
+  9: [0, 0, 128]    # Maroon - Schistocyte
+  10: [128, 128, 128]  # Gray - Uncategorised
+  11: [255, 128, 0]  # Orange - Hypochromia
+  12: [128, 0, 255]  # Violet - Elliptocyte
+

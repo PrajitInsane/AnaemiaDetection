@@ -1,0 +1,122 @@
+# =====================================================
+# RBC Cell Segmentation - Docker Compose (anemia)
+# =====================================================
+# Commands:
+#   Build: docker-compose build
+#   Train: docker-compose run train
+#   Predict: docker-compose run predict
+#   Shell: docker-compose run shell
+# =====================================================
+
+services:
+  # Main container for all operations
+  anemia:
+    image: anemia:latest
+    container_name: anemia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - .:/workspace
+      - ./dataset:/workspace/dataset
+      - ./output:/workspace/output
+      - ./runs:/workspace/runs
+    working_dir: /workspace
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - rbc-network
+
+  # Training service
+  train:
+    extends:
+      service: anemia
+    container_name: anemia_train
+    command: python train_rbc.py
+
+  # Prediction service - processes entire validation folder by default
+  predict:
+    extends:
+      service: anemia
+    container_name: anemia_predict
+    command: python predict_rbc.py --input dataset/images/val --output output/predictions --save-images
+
+  # Single image prediction service (for specific images)
+  predict-single:
+    extends:
+      service: anemia
+    container_name: anemia_predict_single
+    command: python predict_rbc.py --input dataset/images/val/4.jpg --output output/predictions
+
+  # Batch prediction service - processes validation folder
+  predict-batch:
+    extends:
+      service: anemia
+    container_name: anemia_predict_batch
+    command: python predict_rbc.py --input dataset/images/val --output output/predictions --save-images
+
+  # Predict on test_unlabeled folder
+  predict-test:
+    extends:
+      service: anemia
+    container_name: anemia_predict_test
+    command: python predict_rbc.py --input dataset/images/test_unlabeled --output output/predictions/test_unlabeled --save-images
+
+  # Interactive shell
+  shell:
+    extends:
+      service: anemia
+    container_name: anemia_shell
+    stdin_open: true
+    tty: true
+    command: /bin/bash
+
+  # TensorBoard service for monitoring training
+  tensorboard:
+    image: tensorflow/tensorflow:latest-gpu
+    container_name: anemia_tensorboard
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    ports:
+      - "6006:6006"
+    volumes:
+      - ./runs:/workspace/runs
+    command: tensorboard --logdir=/workspace/runs/segment --port=6006 --bind_all
+    networks:
+      - rbc-network
+
+networks:
+  rbc-network:
+    driver: bridge
+
+# =====================================================
+# Usage Examples:
+# =====================================================
+#
+# 1. Build the container:
+#    docker-compose build
+#
+# 2. Train the model:
+#    docker-compose run train
+#
+# 3. Run prediction on single image:
+#    docker-compose run predict
+#
+# 4. Run prediction on folder:
+#    docker-compose run predict-batch
+#
+# 5. Open interactive shell:
+#    docker-compose run shell
+#
+# 6. Monitor training with TensorBoard:
+#    docker-compose up tensorboard
+#    Then open: http://localhost:6006
+#
+# =====================================================
+
