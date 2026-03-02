@@ -36,6 +36,134 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 
 
+def compute_iou(box1: np.ndarray, box2: np.ndarray) -> float:
+    """
+    Compute Intersection over Union (IoU) between two boxes.
+    
+    Args:
+        box1: [x1, y1, x2, y2]
+        box2: [x1, y1, x2, y2]
+    
+    Returns:
+        IoU score
+    """
+    # Get coordinates
+    x1_1, y1_1, x2_1, y2_1 = box1
+    x1_2, y1_2, x2_2, y2_2 = box2
+    
+    # Intersection area
+    x1_i = max(x1_1, x1_2)
+    y1_i = max(y1_1, y1_2)
+    x2_i = min(x2_1, x2_2)
+    y2_i = min(y2_1, y2_2)
+    
+    if x2_i < x1_i or y2_i < y1_i:
+        return 0.0
+    
+    intersection = (x2_i - x1_i) * (y2_i - y1_i)
+    
+    # Union area
+    area1 = (x2_1 - x1_1) * (y2_1 - y1_1)
+    area2 = (x2_2 - x1_2) * (y2_2 - y1_2)
+    union = area1 + area2 - intersection
+    
+    if union == 0:
+        return 0.0
+    
+    return intersection / union
+
+
+def soft_nms(
+    boxes: np.ndarray,
+    scores: np.ndarray,
+    iou_threshold: float = 0.25,
+    sigma: float = 0.5,
+    score_threshold: float = 0.01,
+) -> tuple:
+    """
+    Soft-NMS implementation for handling overlapping detections.
+    
+    Instead of completely removing overlapping detections, Soft-NMS
+    reduces the scores of overlapping boxes based on their IoU.
+    This is particularly useful for RBC cells which often overlap.
+    
+    Args:
+        boxes: Array of boxes [N, 4] with format [x1, y1, x2, y2]
+        scores: Array of confidence scores [N]
+        iou_threshold: IoU threshold for considering overlap
+        sigma: Gaussian kernel parameter for score decay
+        score_threshold: Minimum score to keep
+    
+    Returns:
+        Tuple of (filtered_boxes, filtered_scores, keep_indices)
+    """
+    if boxes is None or len(boxes) == 0:
+        return boxes, scores, np.arange(len(scores))
+    
+    if scores is None or len(scores) == 0:
+        return boxes, scores, np.arange(len(boxes))
+    
+    # Convert to numpy arrays if not already
+    boxes = np.asarray(boxes, dtype=np.float32)
+    scores = np.asarray(scores, dtype=np.float32)
+    
+    # Number of boxes
+    N = len(boxes)
+    
+    if N == 0:
+        return boxes, scores, np.array([])
+    
+    # Initialize indices
+    indices = np.arange(N)
+    
+    # Copy scores for modification
+    modified_scores = scores.copy()
+    
+    # Soft-NMS algorithm
+    while True:
+        # Find box with highest score
+        max_idx = np.argmax(modified_scores)
+        max_score = modified_scores[max_idx]
+        
+        # Stop if score is below threshold
+        if max_score < score_threshold:
+            break
+        
+        # Get the box with highest score
+        max_box = boxes[max_idx]
+        
+        # Calculate IoU with all other boxes
+        ious = np.zeros(N)
+        for i in range(N):
+            if i != max_idx:
+                ious[i] = compute_iou(max_box, boxes[i])
+        
+        # Apply Gaussian decay: score = score * exp(-(iou^2)/sigma)
+        # Only apply to boxes with IoU > threshold
+        decay = np.exp(-(ious ** 2) / sigma)
+        mask = ious > iou_threshold
+        
+        # Update scores (only for overlapping boxes)
+        modified_scores[mask] *= decay[mask]
+        
+        # Set the max score to -1 so it's not selected again
+        modified_scores[max_idx] = -1
+        
+        # If all remaining scores are below threshold, break
+        if np.max(modified_scores) < score_threshold:
+            break
+    
+    # Get indices of boxes that remain above threshold
+    keep_mask = scores >= score_threshold
+    keep_indices = indices[keep_mask]
+    
+    # Sort by score (descending)
+    sorted_order = np.argsort(-scores[keep_indices])
+    keep_indices = keep_indices[sorted_order]
+    
+    return boxes[keep_indices], scores[keep_indices], keep_indices
+
+
 def load_config(config_path: str = "config.yaml") -> dict:
     """Load configuration from YAML file."""
     with open(config_path, 'r') as f:
@@ -155,7 +283,7 @@ def resolve_overlapping_masks(
 ) -> tuple:
     """
     Resolve overlapping mask regions by assigning each pixel to the 
-    highest confidence detection.
+    highest confidence detection using vectorized operations.
     
     Args:
         masks: Array of masks (num_masks, h, w)
@@ -168,29 +296,25 @@ def resolve_overlapping_masks(
     if masks is None or len(masks) == 0:
         return masks, None
     
-    h, w = masks[0].shape if len(masks) > 0 else (0, 0)
     num_masks = len(masks)
+    h, w = masks[0].shape if len(masks) > 0 else (0, 0)
     
-    # Create assignment map: which detection owns each pixel
-    assignment_map = np.full((h, w), -1, dtype=np.int32)
-    confidence_map = np.full((h, w), -1.0, dtype=np.float32)
+    if h == 0 or w == 0:
+        return masks, None
     
-    # Sort by confidence (process high confidence first)
-    sorted_indices = np.argsort(-confidences)
+    # Stack all masks into a single 3D array (num_masks, h, w)
+    masks_stack = np.stack([(masks[i] > 0.5).astype(np.float32) for i in range(num_masks)], axis=0)
     
-    for idx in sorted_indices:
-        mask = (masks[idx] > 0.5).astype(np.float32)
-        
-        # For each pixel in this mask
-        for y in range(h):
-            for x in range(w):
-                if mask[y, x] > 0:
-                    # Assign to this detection if:
-                    # 1. Pixel is unassigned, OR
-                    # 2. This detection has higher confidence
-                    if assignment_map[y, x] == -1 or confidences[idx] > confidence_map[y, x]:
-                        assignment_map[y, x] = idx
-                        confidence_map[y, x] = confidences[idx]
+    # Create confidence map: each pixel gets the confidence of its mask
+    # Shape: (num_masks, h, w) -> broadcast confidences
+    conf_3d = confidences[:, np.newaxis, np.newaxis]  # (num_masks, 1, 1)
+    
+    # Multiply masks by confidence scores
+    weighted_masks = masks_stack * conf_3d  # (num_masks, h, w)
+    
+    # Find the argmax for each pixel - which detection has highest confidence
+    # This is fully vectorized!
+    assignment_map = np.argmax(weighted_masks, axis=0)  # (h, w)
     
     # Create resolved masks (one mask per detection, no overlap)
     resolved_masks = []
@@ -398,50 +522,99 @@ def merge_multi_scale_results(
     else:
         masks = None
     
-    # Apply NMS using torchvision.ops for proper tensor format
+    # Apply NMS - use Soft-NMS for better handling of overlapping RBCs
     if len(boxes) > 0 and len(boxes.shape) == 2 and boxes.shape[0] > 0:
-        try:
-            from torchvision.ops import nms as torchvision_nms
-            
-            # Ensure proper shapes
-            if boxes.shape[1] != 4:
-                print(f"Warning: Unexpected boxes shape {boxes.shape}, expected (N, 4)")
-                return np.array([]), np.array([]), np.array([]), None
-            
-            if confidences.ndim == 0:
-                confidences = np.array([confidences])
-            if classes.ndim == 0:
-                classes = np.array([classes])
-            
-            # Flatten if needed
-            if confidences.ndim > 1:
-                confidences = confidences.flatten()
-            if classes.ndim > 1:
-                classes = classes.flatten()
-            
-            # Convert to tensors for NMS
-            boxes_tensor = torch.from_numpy(boxes.astype(np.float32))
-            scores_tensor = torch.from_numpy(confidences.astype(np.float32))
-            
-            # Apply torchvision NMS
-            iou_thres = config.get('inference', {}).get('iou_thres', 0.25)
-            keep_indices = torchvision_nms(boxes_tensor, scores_tensor, iou_thres)
-            keep_indices = keep_indices.numpy()
-            
-            # Filter detections
-            if len(keep_indices) > 0:
-                boxes = boxes[keep_indices]
-                classes = classes[keep_indices]
-                confidences = confidences[keep_indices]
+        # Try to use Soft-NMS first
+        use_soft_nms = config.get('inference', {}).get('soft_nms', True)
+        
+        if use_soft_nms:
+            # Use custom Soft-NMS for overlapping RBC detection
+            try:
+                # Ensure proper shapes
+                if boxes.shape[1] != 4:
+                    print(f"Warning: Unexpected boxes shape {boxes.shape}, expected (N, 4)")
+                    return np.array([]), np.array([]), np.array([]), None
+
+                if confidences.ndim == 0:
+                    confidences = np.array([confidences])
+                if classes.ndim == 0:
+                    classes = np.array([classes])
+
+                # Flatten if needed
+                if confidences.ndim > 1:
+                    confidences = confidences.flatten()
+                if classes.ndim > 1:
+                    classes = classes.flatten()
+
+                # Apply Soft-NMS
+                iou_thres = config.get('inference', {}).get('iou_thres', 0.25)
+                boxes, confidences, keep_indices = soft_nms(
+                    boxes, confidences, 
+                    iou_threshold=iou_thres,
+                    sigma=0.5,
+                    score_threshold=config.get('inference', {}).get('conf_thres', 0.15)
+                )
                 
-                if masks is not None and len(keep_indices) > 0:
-                    masks = masks[keep_indices]
-                    
-        except ImportError:
-            # torchvision not available, skip NMS
-            print("Warning: torchvision not available, skipping NMS")
-        except Exception as e:
-            print(f"Warning: NMS failed: {e}")
+                # Convert to numpy array
+                keep_indices = np.array(keep_indices) if len(keep_indices) > 0 else np.array([])
+
+                # Filter detections
+                if len(keep_indices) > 0:
+                    boxes = boxes[keep_indices] if len(boxes) > 0 else boxes
+                    classes = classes[keep_indices] if len(classes) > 0 else classes
+                    confidences = confidences[keep_indices] if len(confidences) > 0 else confidences
+
+                    if masks is not None and len(keep_indices) > 0:
+                        masks = masks[keep_indices]
+                        
+            except Exception as e:
+                print(f"Warning: Soft-NMS failed: {e}, falling back to Hard NMS")
+                use_soft_nms = False
+        
+        if not use_soft_nms:
+            # Fallback to torchvision Hard NMS
+            try:
+                from torchvision.ops import nms as torchvision_nms
+
+                # Ensure proper shapes
+                if boxes.shape[1] != 4:
+                    print(f"Warning: Unexpected boxes shape {boxes.shape}, expected (N, 4)")
+                    return np.array([]), np.array([]), np.array([]), None
+
+                if confidences.ndim == 0:
+                    confidences = np.array([confidences])
+                if classes.ndim == 0:
+                    classes = np.array([classes])
+
+                # Flatten if needed
+                if confidences.ndim > 1:
+                    confidences = confidences.flatten()
+                if classes.ndim > 1:
+                    classes = classes.flatten()
+
+                # Convert to tensors for NMS
+                boxes_tensor = torch.from_numpy(boxes.astype(np.float32))
+                scores_tensor = torch.from_numpy(confidences.astype(np.float32))
+
+                # Apply torchvision NMS
+                iou_thres = config.get('inference', {}).get('iou_thres', 0.25)
+                keep_indices = torchvision_nms(boxes_tensor, scores_tensor, iou_thres)
+                keep_indices = keep_indices.numpy()
+
+                # Filter detections
+                if len(keep_indices) > 0:
+                    boxes = boxes[keep_indices]
+                    classes = classes[keep_indices]
+                    confidences = confidences[keep_indices]
+
+                    if masks is not None and len(keep_indices) > 0:
+                        masks = masks[keep_indices]
+                        
+            except ImportError:
+                # torchvision not available, skip NMS
+                print("Warning: torchvision not available, skipping NMS")
+            except Exception as e:
+                print(f"Warning: NMS failed: {e}")
     
     return boxes, classes, confidences, masks
 
@@ -518,26 +691,45 @@ def secondary_detection_pass(
         
         return new_boxes, new_confidences, new_masks
     
-    # Create coverage map
-    coverage = np.zeros((orig_h, orig_w), dtype=np.float32)
-    for i in range(len(boxes)):
-        x1, y1, x2, y2 = boxes[i].astype(int)
-        coverage[y1:y2, x1:x2] = 1.0
-    
+    # Create coverage map using masks (more accurate than just boxes)
+    if masks is not None and len(masks) > 0:
+        # Use actual mask coverage instead of just boxes
+        coverage = np.zeros((orig_h, orig_w), dtype=np.float32)
+        for i in range(len(masks)):
+            # Use bounding box to limit the region we check
+            if i < len(boxes):
+                x1, y1, x2, y2 = boxes[i].astype(int)
+                # Ensure within bounds
+                x1, x2 = max(0, x1), min(orig_w, x2)
+                y1, y2 = max(0, y1), min(orig_h, y2)
+                if x2 > x1 and y2 > y1:
+                    # Add mask region to coverage
+                    roi = masks[i, y1:y2, x1:x2]
+                    coverage[y1:y2, x1:x2] = np.maximum(coverage[y1:y2, x1:x2], (roi > 0.5).astype(np.float32))
+    else:
+        # Fallback to box-based coverage
+        coverage = np.zeros((orig_h, orig_w), dtype=np.float32)
+        for i in range(len(boxes)):
+            x1, y1, x2, y2 = boxes[i].astype(int)
+            x1, x2 = max(0, x1), min(orig_w, x2)
+            y1, y2 = max(0, y1), min(orig_h, y2)
+            if x2 > x1 and y2 > y1:
+                coverage[y1:y2, x1:x2] = 1.0
+
     # Find uncovered regions with potential cells
     # Look for high-intensity regions in the image that aren't covered
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     gray_float = gray.astype(np.float32) / 255.0
-    
+
     # Apply threshold to find potential cell regions
     _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    
+
     # Find contours in uncovered regions
     uncovered_thresh = thresh.copy()
     uncovered_thresh[coverage > 0] = 0
-    
+
     contours, _ = cv2.findContours(uncovered_thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    
+
     # Create regions for second pass
     significant_contours = []
     for contour in contours:
@@ -546,9 +738,16 @@ def secondary_detection_pass(
             x, y, w, h = cv2.boundingRect(contour)
             if w > 10 and h > 10:  # Minimum size
                 significant_contours.append((x, y, w, h))
-    
+
     if len(significant_contours) == 0:
-        return boxes, classes, confidences, masks
+        # Even without contours, run second pass with very low threshold to catch missed cells
+        # This ensures we don't miss cells that weren't captured by contour detection
+        pass
+    else:
+        # Only skip if no significant contours AND coverage is already high
+        total_coverage = np.sum(coverage > 0) / (orig_h * orig_w)
+        if total_coverage > 0.9:  # If >90% covered, skip second pass
+            return boxes, classes, confidences, masks
     
     # Run second pass on entire image with very low threshold
     sec_conf_thres = secondary_config.get('conf_thres', 0.03)
@@ -617,49 +816,95 @@ def secondary_detection_pass(
     else:
         all_masks = masks
     
-    # Final NMS to remove duplicates
+    # Final NMS to remove duplicates - use Soft-NMS for overlapping RBCs
     if len(all_boxes) > 0 and len(all_boxes.shape) == 2 and all_boxes.shape[0] > 0:
-        try:
-            from torchvision.ops import nms as torchvision_nms
-            
-            # Ensure proper shapes
-            if all_boxes.shape[1] != 4:
-                print(f"Warning: Unexpected all_boxes shape {all_boxes.shape}, expected (N, 4)")
-                return boxes, classes, confidences, masks
-            
-            if all_confidences.ndim == 0:
-                all_confidences = np.array([all_confidences])
-            if all_classes.ndim == 0:
-                all_classes = np.array([all_classes])
-            
-            # Flatten if needed
-            if all_confidences.ndim > 1:
-                all_confidences = all_confidences.flatten()
-            if all_classes.ndim > 1:
-                all_classes = all_classes.flatten()
-            
-            # Convert to tensors for NMS
-            boxes_tensor = torch.from_numpy(all_boxes.astype(np.float32))
-            scores_tensor = torch.from_numpy(all_confidences.astype(np.float32))
-            
-            # Apply torchvision NMS
-            iou_thres = config.get('inference', {}).get('iou_thres', 0.25)
-            keep_indices = torchvision_nms(boxes_tensor, scores_tensor, iou_thres)
-            keep_indices = keep_indices.numpy()
-            
-            # Filter detections
-            if len(keep_indices) > 0:
-                all_boxes = all_boxes[keep_indices]
-                all_confidences = all_confidences[keep_indices]
-                all_classes = all_classes[keep_indices]
+        use_soft_nms = config.get('inference', {}).get('soft_nms', True)
+        
+        if use_soft_nms:
+            try:
+                # Ensure proper shapes
+                if all_boxes.shape[1] != 4:
+                    print(f"Warning: Unexpected all_boxes shape {all_boxes.shape}, expected (N, 4)")
+                    return boxes, classes, confidences, masks
+
+                if all_confidences.ndim == 0:
+                    all_confidences = np.array([all_confidences])
+                if all_classes.ndim == 0:
+                    all_classes = np.array([all_classes])
+
+                # Flatten if needed
+                if all_confidences.ndim > 1:
+                    all_confidences = all_confidences.flatten()
+                if all_classes.ndim > 1:
+                    all_classes = all_classes.flatten()
+
+                # Apply Soft-NMS
+                iou_thres = config.get('inference', {}).get('iou_thres', 0.25)
+                all_boxes, all_confidences, keep_indices = soft_nms(
+                    all_boxes, all_confidences,
+                    iou_threshold=iou_thres,
+                    sigma=0.5,
+                    score_threshold=config.get('inference', {}).get('conf_thres', 0.15)
+                )
                 
-                if all_masks is not None:
-                    all_masks = all_masks[keep_indices]
-                    
-        except ImportError:
-            print("Warning: torchvision not available, skipping NMS")
-        except Exception as e:
-            print(f"Warning: NMS failed: {e}")
+                keep_indices = np.array(keep_indices) if len(keep_indices) > 0 else np.array([])
+
+                # Filter detections
+                if len(keep_indices) > 0:
+                    all_boxes = all_boxes[keep_indices]
+                    all_confidences = all_confidences[keep_indices]
+                    all_classes = all_classes[keep_indices]
+
+                    if all_masks is not None:
+                        all_masks = all_masks[keep_indices]
+                        
+            except Exception as e:
+                print(f"Warning: Soft-NMS failed: {e}, falling back to Hard NMS")
+                use_soft_nms = False
+        
+        if not use_soft_nms:
+            # Fallback to torchvision Hard NMS
+            try:
+                from torchvision.ops import nms as torchvision_nms
+
+                # Ensure proper shapes
+                if all_boxes.shape[1] != 4:
+                    print(f"Warning: Unexpected all_boxes shape {all_boxes.shape}, expected (N, 4)")
+                    return boxes, classes, confidences, masks
+
+                if all_confidences.ndim == 0:
+                    all_confidences = np.array([all_confidences])
+                if all_classes.ndim == 0:
+                    all_classes = np.array([all_classes])
+
+                # Flatten if needed
+                if all_confidences.ndim > 1:
+                    all_confidences = all_confidences.flatten()
+                if all_classes.ndim > 1:
+                    all_classes = all_classes.flatten()
+
+                # Convert to tensors for NMS
+                boxes_tensor = torch.from_numpy(all_boxes.astype(np.float32))
+                scores_tensor = torch.from_numpy(all_confidences.astype(np.float32))
+
+                # Apply torchvision NMS
+                iou_thres = config.get('inference', {}).get('iou_thres', 0.25)
+                keep_indices = torchvision_nms(boxes_tensor, scores_tensor, iou_thres)
+                keep_indices = keep_indices.numpy()
+
+                # Filter detections
+                if len(keep_indices) > 0:
+                    all_boxes = all_boxes[keep_indices]
+                    all_confidences = all_confidences[keep_indices]
+                    all_classes = all_classes[keep_indices]
+
+                    if all_masks is not None:
+                        all_masks = all_masks[keep_indices]
+
+            except ImportError:
+                print("Warning: torchvision not available, skipping NMS")
+            except Exception as e:
+                print(f"Warning: NMS failed: {e}")
     
     return all_boxes, all_classes, all_confidences, all_masks
 
@@ -1005,42 +1250,9 @@ def predict_single_image(
         masks = apply_mask_refinement(masks, boxes, confidences, config, orig_h, orig_w)
     
     # =========================================================================
-    # STEP 5: Watershed separation for clumped cells
+    # STEP 5: Skip watershed separation (disabled - not needed for RBC cells)
     # =========================================================================
-    if masks is not None and len(masks) > 0:
-        masks = watershed_separation(image, masks, boxes, config)
-    
-    # Update boxes and classes based on watershed expansion
-    if masks is not None:
-        num_cells = len(masks)
-        if num_cells > len(boxes):
-            # Add new boxes for cells from watershed
-            new_boxes = []
-            for i in range(num_cells):
-                if i < len(boxes):
-                    new_boxes.append(boxes[i])
-                else:
-                    # Create bounding box from mask
-                    mask = masks[i]
-                    rows = np.any(mask > 0.5, axis=1)
-                    cols = np.any(mask > 0.5, axis=0)
-                    if np.any(rows) and np.any(cols):
-                        rmin, rmax = np.where(rows)[0][[0, -1]]
-                        cmin, cmax = np.where(cols)[0][[0, -1]]
-                        new_boxes.append([cmin, rmin, cmax, rmax])
-                    else:
-                        new_boxes.append([0, 0, 10, 10])
-            boxes = np.array(new_boxes)
-            
-            # Add new classes and confidences
-            new_classes = list(classes) if len(classes) > 0 else []
-            new_confs = list(confidences) if len(confidences) > 0 else []
-            for i in range(len(boxes) - len(new_classes)):
-                new_classes.append(0)
-                new_confs.append(0.5)
-            classes = np.array(new_classes)
-            confidences = np.array(new_confs)
-    
+
     # =========================================================================
     # STEP 6: Resolve overlapping masks
     # =========================================================================
@@ -1054,49 +1266,94 @@ def predict_single_image(
         confidences = boost_confidence(confidences, masks, boxes, config)
     
     # =========================================================================
-    # STEP 8: Final NMS to clean up
+    # STEP 8: Final NMS to clean up - use Soft-NMS for overlapping RBCs
     # =========================================================================
     if len(boxes) > 0 and len(boxes.shape) == 2 and boxes.shape[0] > 0:
-        try:
-            from torchvision.ops import nms as torchvision_nms
-            
-            # Ensure proper shapes
-            if boxes.shape[1] != 4:
-                print(f"Warning: Unexpected boxes shape {boxes.shape}, expected (N, 4)")
-            else:
-                if confidences.ndim == 0:
-                    confidences = np.array([confidences])
-                if classes.ndim == 0:
-                    classes = np.array([classes])
-                
-                # Flatten if needed
-                if confidences.ndim > 1:
-                    confidences = confidences.flatten()
-                if classes.ndim > 1:
-                    classes = classes.flatten()
-                
-                # Convert to tensors for NMS
-                boxes_tensor = torch.from_numpy(boxes.astype(np.float32))
-                scores_tensor = torch.from_numpy(confidences.astype(np.float32))
-                
-                # Apply torchvision NMS
-                iou_thres = inference_config.get('iou_thres', 0.25)
-                keep_indices = torchvision_nms(boxes_tensor, scores_tensor, iou_thres)
-                keep_indices = keep_indices.numpy()
-                
-                # Filter detections
-                if len(keep_indices) > 0:
-                    boxes = boxes[keep_indices]
-                    classes = classes[keep_indices]
-                    confidences = confidences[keep_indices]
+        use_soft_nms = inference_config.get('soft_nms', True)
+        
+        if use_soft_nms:
+            try:
+                # Ensure proper shapes
+                if boxes.shape[1] != 4:
+                    print(f"Warning: Unexpected boxes shape {boxes.shape}, expected (N, 4)")
+                else:
+                    if confidences.ndim == 0:
+                        confidences = np.array([confidences])
+                    if classes.ndim == 0:
+                        classes = np.array([classes])
+
+                    # Flatten if needed
+                    if confidences.ndim > 1:
+                        confidences = confidences.flatten()
+                    if classes.ndim > 1:
+                        classes = classes.flatten()
+
+                    # Apply Soft-NMS
+                    iou_thres = inference_config.get('iou_thres', 0.25)
+                    boxes, confidences, keep_indices = soft_nms(
+                        boxes, confidences,
+                        iou_threshold=iou_thres,
+                        sigma=0.5,
+                        score_threshold=inference_config.get('conf_thres', 0.15)
+                    )
                     
-                    if masks is not None:
-                        masks = masks[keep_indices]
-                        
-        except ImportError:
-            print("Warning: torchvision not available, skipping NMS")
-        except Exception as e:
-            print(f"Warning: NMS failed: {e}")
+                    keep_indices = np.array(keep_indices) if len(keep_indices) > 0 else np.array([])
+
+                    # Filter detections
+                    if len(keep_indices) > 0:
+                        boxes = boxes[keep_indices]
+                        classes = classes[keep_indices]
+                        confidences = confidences[keep_indices]
+
+                        if masks is not None:
+                            masks = masks[keep_indices]
+                            
+            except Exception as e:
+                print(f"Warning: Soft-NMS failed: {e}, falling back to Hard NMS")
+                use_soft_nms = False
+        
+        if not use_soft_nms:
+            # Fallback to torchvision Hard NMS
+            try:
+                from torchvision.ops import nms as torchvision_nms
+
+                # Ensure proper shapes
+                if boxes.shape[1] != 4:
+                    print(f"Warning: Unexpected boxes shape {boxes.shape}, expected (N, 4)")
+                else:
+                    if confidences.ndim == 0:
+                        confidences = np.array([confidences])
+                    if classes.ndim == 0:
+                        classes = np.array([classes])
+
+                    # Flatten if needed
+                    if confidences.ndim > 1:
+                        confidences = confidences.flatten()
+                    if classes.ndim > 1:
+                        classes = classes.flatten()
+
+                    # Convert to tensors for NMS
+                    boxes_tensor = torch.from_numpy(boxes.astype(np.float32))
+                    scores_tensor = torch.from_numpy(confidences.astype(np.float32))
+
+                    # Apply torchvision NMS
+                    iou_thres = inference_config.get('iou_thres', 0.25)
+                    keep_indices = torchvision_nms(boxes_tensor, scores_tensor, iou_thres)
+                    keep_indices = keep_indices.numpy()
+
+                    # Filter detections
+                    if len(keep_indices) > 0:
+                        boxes = boxes[keep_indices]
+                        classes = classes[keep_indices]
+                        confidences = confidences[keep_indices]
+
+                        if masks is not None:
+                            masks = masks[keep_indices]
+
+            except ImportError:
+                print("Warning: torchvision not available, skipping NMS")
+            except Exception as e:
+                print(f"Warning: NMS failed: {e}")
     
     print(f"Final detections: {len(boxes)}")
     
@@ -1469,4 +1726,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

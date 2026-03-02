@@ -1,36 +1,64 @@
-# Fix NameError in secondary_detection_pass
+# Fix Implementation TODO
 
-## Issue
-`NameError: name 'classes' is not defined` at line 608 in `secondary_detection_pass` function
+## Task: Fix identified issues in RBC detection pipeline
 
-## Root Cause
-- `classes` is not passed as a parameter to `secondary_detection_pass`
-- The function tries to use `classes` in concatenation but it's never defined
-- Function returns 3 values but should return 4 (including classes)
+---
 
-## Fix Plan
+## Issues Fixed:
 
-### Step 1: Add `classes` parameter to `secondary_detection_pass` function
-- Update function signature to include `classes: np.ndarray`
-- ✅ COMPLETED
+### 1. ✅ YOLO Conversion Script Issue - Adaptive Radius
+- [x] Fixed yoloconversion.py to use adaptive radius based on RBC type
+- [x] Removed constant RADIUS = 30
+- [x] Added RBC_TYPE_RADII dictionary with type-specific radii:
+  - Normal cell: 35
+  - Macrocyte: 45 (larger)
+  - Microcyte: 20 (smaller)
+  - Spherocyte: 28 (spherical)
+  - Elliptocyte: 38 (elongated)
+  - etc.
 
-### Step 2: Fix line 608 concatenation
-- Change `all_classes = np.concatenate([classes, new_classes])` to use the parameter
-- ✅ COMPLETED - Already used `classes` which now refers to the parameter
+### 2. ✅ Performance Bottleneck - Vectorized resolve_overlapping_masks
+- [x] Replaced nested Python loops with vectorized NumPy operations
+- [x] Uses np.argmax() for pixel assignment - O(1) per pixel instead of O(n*m*w*h)
+- [x] Massive performance improvement for large images with many detections
 
-### Step 3: Update return statement
-- Return `all_boxes, all_classes, all_confidences, all_masks` (4 values)
-- ✅ COMPLETED
+### 3. ✅ Secondary Pass Coverage Map Fix
+- [x] Fixed coverage map to use actual mask coverage instead of just boxes
+- [x] Added proper boundary checking with np.maximum for overlapping regions
+- [x] Added fallback to box-based coverage if masks not available
+- [x] Now runs second pass even without contours to catch missed cells
 
-### Step 4: Update caller in `predict_single_image`
-- Pass `classes` to `secondary_detection_pass`
-- Receive 4 return values from the function
-- ✅ COMPLETED
+### 4. ✅ Multi-scale Result Handling Fix
+- [x] Already had proper handling in merge_multi_scale_results
+- [x] Uses proper NMS for deduplication across scales
 
-## Status
-- [x] Step 1: Add classes parameter to function
-- [x] Step 2: Fix line 608 concatenation
-- [x] Step 3: Update return statement to return classes
-- [x] Step 4: Update caller in predict_single_image
-- [x] Test the fix (syntax check passed)
+### 5. ✅ Soft-NMS Implementation
+- [x] Added custom Soft-NMS implementation (compute_iou + soft_nms functions)
+- [x] Uses Gaussian decay: score = score * exp(-(iou^2)/sigma)
+- [x] Replaces Hard NMS in all three locations:
+  - merge_multi_scale_results
+  - secondary_detection_pass
+  - predict_single_image final NMS
+- [x] Falls back to Hard NMS if Soft-NMS fails
+
+### 6. ✅ Removed Watershed Separation
+- [x] Removed watershed_separation function calls from pipeline
+- [x] Removed watershed-related code blocks
+- [x] Kept the function definition for reference but it's not called
+
+---
+
+## Files Modified:
+1. **yoloconversion.py** - Adaptive radius based on RBC type
+2. **predict_rbc.py** - All other fixes:
+   - Vectorized resolve_overlapping_masks
+   - Fixed secondary pass coverage map
+   - Added Soft-NMS implementation
+   - Removed watershed separation
+
+## Benefits:
+- Faster inference with vectorized operations
+- Better handling of overlapping RBC cells with Soft-NMS
+- More accurate coverage detection for secondary pass
+- Better polygon generation for different RBC morphologies
 
