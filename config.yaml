@@ -86,25 +86,25 @@ output:
 
 # Inference Settings - OPTIMIZED for maximum cell detection
 inference:
-  conf_thres: 0.15   # Lower threshold to catch more cells
-  iou_thres: 0.25    # Lower IoU to allow overlapping detections
-  max_det: 1000      # Max detections per image (more cells)
+  conf_thres: 0.15   # Lower threshold to detect more cells (0.15 = 15%, lower = more cells)
+  iou_thres: 0.35  # IoU threshold for NMS (lower = keeps more overlapping cells)
+  max_det: 1000     # Increased max detections to capture all cells
   imgsz: 896         # Same as training for consistency
   agnostic_nms: true  # Class-agnostic NMS for better overlap handling
   retina_masks: false # Use raw masks (not expanded)
   
   # Multi-scale detection settings
   multi_scale:
-    enabled: true     # Enable multi-scale inference
-    scales: [640, 896, 1280]  # Image sizes to try
+    enabled: true     # Disable multi-scale to avoid duplicate detections
+    scales: [640, 768, 896, 1024]  # Image sizes to try
     merge_method: "nms"  # How to merge detections from different scales
   
-  # Secondary detection pass
+  # Secondary detection pass - ENABLE for more cells
   secondary_pass:
-    enabled: true     # Enable secondary detection pass
-    conf_thres: 0.03  # Very low threshold for missed cells
-    iou_thres: 0.15   # Very low IoU for overlapping
-    coverage_threshold: 0.3  # Max coverage by existing detections to trigger second pass
+    enabled: true     # Enable secondary pass to catch missed cells
+    conf_thres: 0.10  # Lower threshold for second pass to find more cells
+    iou_thres: 0.2  # Lower IoU for overlapping cells
+    coverage_threshold: 0.2  # Lower coverage threshold to trigger second pass more often
   
   # Mask refinement
   mask_refinement:
@@ -116,14 +116,12 @@ inference:
   confidence_boost:
     enabled: true     # Enable confidence boosting
     fill_ratio_boost: true  # Boost based on mask fill ratio
-    min_fill_ratio: 0.3    # Minimum fill ratio for boost
-    max_boost: 1.5         # Maximum boost multiplier
+    min_fill_ratio: 0.25   # Minimum fill ratio for boost
+    max_boost: 2.5         # Maximum boost multiplier
   
-  # Watershed separation for clumped cells
+  # Watershed separation for clumped cells - DISABLED
   watershed:
-    enabled: true     # Enable watershed for clumped cells
-    min_distance: 5   # Minimum distance between cell centers
-    threshold: 0.5    # Watershed threshold
+    enabled: false     # Disabled watershed separation
 
 # Class Names (13 RBC types)
 class_names:

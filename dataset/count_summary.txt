@@ -1,0 +1,19 @@
+Original Count Summary
+========================================
+Total images processed: 623
+Total cells detected: 22106
+
+Cells per class:
+Normal cell: 6330
+Macrocyte: 689
+Microcyte: 461
+Spherocyte: 3449
+Target cell: 2753
+Stomatocyte: 1996
+Ovalocyte: 2140
+Teardrop: 307
+Burr cell: 785
+Schistocyte: 897
+Uncategorised: 184
+Hypochromia: 1063
+Elliptocyte: 1052
