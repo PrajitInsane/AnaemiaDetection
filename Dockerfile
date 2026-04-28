@@ -6,7 +6,7 @@
 # =====================================================
 
 # CUDA-enabled PyTorch image
-FROM nvcr.io/nvidia/pytorch:24.02-py3
+FROM nvcr.io/nvidia/pytorch:25.08-py3
 
 # Set working directory
 WORKDIR /workspace
@@ -19,8 +19,8 @@ ENV PYTHONUNBUFFERED=1 \
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3.10 \
-    python3.10-dev \
+    python3 \
+    python3-dev \
     python3-pip \
     python3-venv \
     wget \
@@ -29,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
     make \
-    libgl1-mesa-glx \
+    libgl1 \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
