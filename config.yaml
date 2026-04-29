@@ -19,12 +19,12 @@ model:
 
 # Training Hyperparameters
 training:
-  epochs: 300              # Optimized epochs for good convergence
-  batch: 4                 # Batch size (adjust based on GPU memory)
+  epochs: 400              # Optimized epochs for good convergence
+  batch: 16               # Batch size (adjust based on GPU memory)
   patience: 100            # Early stopping patience
-  workers: 0               # Number of data loader workers (0 to avoid shared memory issues)
-  optimizer: "AdamW"      # AdamW for better convergence
-  lr0: 0.0001             # Lower learning rate for better fine-tuning
+  workers: 0              # Number of data loader workers (0 to avoid shared memory issues)
+  optimizer: "SGD"      # AdamW for better convergence
+  lr0: 0.001             # Lower learning rate for better fine-tuning
   lrf: 0.01                # Final learning rate (fraction of lr0)
   momentum: 0.937          # SGD momentum
   weight_decay: 0.0005     # Weight decay
@@ -33,10 +33,10 @@ training:
   
   # Loss gains - Balanced for better segmentation
   box: 7.5                 # Box loss gain
-  cls: 1.5                 # Class loss gain (increased for better classification)
+  cls: 2               # Class loss gain (increased for better classification)
   dfl: 1.5                 # Distribution focal loss gain
   
-  close_mosaic: 20        # Close mosaic in last N epochs
+  close_mosaic: 50        # Close mosaic in last N epochs
   amp: true                # Mixed precision training (FP16)
 
   # Fixed scale (no multi-scale to avoid inconsistent mask sizes)
@@ -45,30 +45,30 @@ training:
 
 # Class Weights (for imbalanced dataset)
 class_weights:
-  0: 1.0   # Normal cell
-  1: 2.0   # Macrocyte
-  2: 2.0   # Microcyte
-  3: 2.0   # Spherocyte
-  4: 2.0   # Target cell
-  5: 2.0   # Stomatocyte
-  6: 2.0   # Ovalocyte
-  7: 2.0   # Teardrop
-  8: 2.0   # Burr cell
-  9: 3.0   # Schistocyte (rare but critical)
-  10: 1.5  # Uncategorised
-  11: 2.0  # Hypochromia
-  12: 2.0  # Elliptocyte
+  0: 1.0      # Normal cell:     6330 samples → weight 1.0x
+  1: 9.0      # Macrocyte:       689 samples → weight 9.0x (6330/689)
+  2: 13.7     # Microcyte:       461 samples → weight 13.7x (6330/461)
+  3: 1.8      # Spherocyte:      3449 samples → weight 1.8x
+  4: 2.3      # Target cell:     2753 samples → weight 2.3x
+  5: 3.2      # Stomatocyte:     1996 samples → weight 3.2x
+  6: 3.0      # Ovalocyte:       2140 samples → weight 3.0x
+  7: 20.6     # Teardrop:        307 samples → weight 20.6x (6330/307)
+  8: 8.1      # Burr cell:       785 samples → weight 8.1x
+  9: 7.1      # Schistocyte:     897 samples → weight 7.1x
+  10: 34.4    # Uncategorised:   184 samples → weight 34.4x (6330/184)
+  11: 6.0     # Hypochromia:     1063 samples → weight 6.0x
+  12: 6.0     # Elliptocyte:     1052 samples → weight 6.0x
 
 # Augmentation Settings - REDUCED for cleaner mask boundaries
 augmentation:
   hsv_h: 0.01      # Minimal HSV-Hue augmentation
   hsv_s: 0.3        # Minimal HSV-Saturation augmentation
   hsv_v: 0.2        # Minimal HSV-Value augmentation
-  degrees: 0.0      # No rotation (cells have preferred orientation)
+  degrees: 15.0      # No rotation (cells have preferred orientation)
   translate: 0.05   # Minimal translation
   scale: 0.2        # Minimal scaling variation
-  shear: 0.0        # No shear
-  flipud: 0.0       # No vertical flip
+  shear: 0.5       # No shear
+  flipud: 0.5       # No vertical flip
   fliplr: 0.5       # Horizontal flip only
   mosaic: 0.0       # DISABLED - causes inconsistent mask sizes
   mixup: 0.0       # DISABLED - causes confusion
