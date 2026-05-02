@@ -55,9 +55,8 @@ class_weights:
   7: 20.6     # Teardrop:        307 samples → weight 20.6x (6330/307)
   8: 8.1      # Burr cell:       785 samples → weight 8.1x
   9: 7.1      # Schistocyte:     897 samples → weight 7.1x
-  10: 34.4    # Uncategorised:   184 samples → weight 34.4x (6330/184)
-  11: 6.0     # Hypochromia:     1063 samples → weight 6.0x
-  12: 6.0     # Elliptocyte:     1052 samples → weight 6.0x
+  10: 6.0     # Hypochromia:     1063 samples → weight 6.0x
+  11: 6.0     # Elliptocyte:     1052 samples → weight 6.0x
 
 # Augmentation Settings - REDUCED for cleaner mask boundaries
 augmentation:
@@ -76,7 +75,7 @@ augmentation:
 
 # Output Settings
 output:
-  project: "runs/segment"
+  project: "/workspace/runs/segment"
   name: "train"
   save_period: 50   # Save checkpoint every N epochs
   save_json: true   # Save results to JSON
@@ -135,9 +134,8 @@ class_names:
   7: "Teardrop"
   8: "Burr cell"
   9: "Schistocyte"
-  10: "Uncategorised"
-  11: "Hypochromia"
-  12: "Elliptocyte"
+  10: "Hypochromia"
+  11: "Elliptocyte"
 
 # Colors for visualization (BGR format)
 colors:
@@ -151,6 +149,5 @@ colors:
   7: [0, 128, 128]  # Teal - Teardrop
   8: [128, 128, 0]  # Olive - Burr cell
   9: [0, 0, 128]    # Maroon - Schistocyte
-  10: [128, 128, 128]  # Gray - Uncategorised
-  11: [255, 128, 0]  # Orange - Hypochromia
-  12: [128, 0, 255]  # Violet - Elliptocyte
+  10: [255, 128, 0]  # Orange - Hypochromia
+  11: [128, 0, 255]  # Violet - Elliptocyte

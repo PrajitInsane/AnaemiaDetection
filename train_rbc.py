@@ -85,6 +85,7 @@ def train_model(model: YOLO, config: dict) -> None:
     results = model.train(
         # Dataset
         data=yaml_path,
+        save=True,
         
         # Model settings
         imgsz=config['model']['imgsz'],
@@ -244,4 +245,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

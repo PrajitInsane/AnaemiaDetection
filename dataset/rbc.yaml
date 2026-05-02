@@ -1,7 +1,11 @@
 path: /workspace/dataset
 train: images/train
 val: images/val
+test: images/test_unlabeled
 
+# Explicit for segmentation
+task: segment
+nc: 12
 names:
   0: Normal cell
   1: Macrocyte
@@ -13,7 +17,6 @@ names:
   7: Teardrop
   8: Burr cell
   9: Schistocyte
-  10: Uncategorised
-  11: Hypochromia
-  12: Elliptocyte
+  10: Hypochromia
+  11: Elliptocyte
 
