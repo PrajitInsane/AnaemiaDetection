@@ -19,11 +19,11 @@ model:
 
 # Training Hyperparameters
 training:
-  epochs: 400              # Optimized epochs for good convergence
+  epochs: 400              # More epochs to surpass paper
   batch: 16               # Batch size (adjust based on GPU memory)
-  patience: 100            # Early stopping patience
+  patience: 250            # More patience for convergence
   workers: 0              # Number of data loader workers (0 to avoid shared memory issues)
-  optimizer: "SGD"      # AdamW for better convergence
+  optimizer: "SGD"     # Focal loss for imbalance
   lr0: 0.001             # Lower learning rate for better fine-tuning
   lrf: 0.01                # Final learning rate (fraction of lr0)
   momentum: 0.937          # SGD momentum
@@ -33,7 +33,7 @@ training:
   
   # Loss gains - Balanced for better segmentation
   box: 7.5                 # Box loss gain
-  cls: 2               # Class loss gain (increased for better classification)
+  cls: 2.5             # Higher class loss to beat paper F1
   dfl: 1.5                 # Distribution focal loss gain
   
   close_mosaic: 50        # Close mosaic in last N epochs
@@ -75,7 +75,7 @@ augmentation:
 
 # Output Settings
 output:
-  project: "/workspace/runs/segment"
+  project: "runs/segment"
   name: "train"
   save_period: 50   # Save checkpoint every N epochs
   save_json: true   # Save results to JSON
