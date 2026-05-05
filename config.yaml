@@ -1,128 +1,85 @@
-# RBC Cell Segmentation - Optimized Configuration
-# Fixed parameters for better mask precision and detection
+# ===============================
+# RBC DETECTION - MAX ACCURACY CONFIG
+# ===============================
 
-# Dataset Paths
+# -------- DATASET --------
 dataset:
   path: "/workspace/dataset"
   train: "images/train"
   val: "images/val"
-  test: "images/test_unlabeled"
   yaml: "rbc.yaml"
 
-# Model Configuration
+# -------- MODEL --------
 model:
-  name: "yolov8x-seg.pt"  # Largest, most accurate YOLO segmentation model
-  imgsz: 896               # Higher resolution for better mask precision
-  device: 0                # GPU device (0 for first GPU)
-  pretrained: true         # Use pretrained weights
-  resume: false           # Resume from checkpoint
+  name: "yolov8x.pt"        # BEST detection model (not segmentation)
+  imgsz: 896                # High resolution for small RBCs
+  pretrained: true
+  device: 0
 
-# Training Hyperparameters
+# -------- TRAINING --------
 training:
-  epochs: 400              # More epochs to surpass paper
-  batch: 16               # Batch size (adjust based on GPU memory)
-  patience: 250            # More patience for convergence
-  workers: 0              # Number of data loader workers (0 to avoid shared memory issues)
-  optimizer: "SGD"     # Focal loss for imbalance
-  lr0: 0.001             # Lower learning rate for better fine-tuning
-  lrf: 0.01                # Final learning rate (fraction of lr0)
-  momentum: 0.937          # SGD momentum
-  weight_decay: 0.0005     # Weight decay
-  warmup_epochs: 5.0       # Warmup epochs
-  warmup_momentum: 0.8     # Warmup momentum
-  
-  # Loss gains - Balanced for better segmentation
-  box: 7.5                 # Box loss gain
-  cls: 2.5             # Higher class loss to beat paper F1
-  dfl: 1.5                 # Distribution focal loss gain
-  
-  close_mosaic: 50        # Close mosaic in last N epochs
-  amp: true                # Mixed precision training (FP16)
+  epochs: 350
+  batch: 16
+  patience: 100
+  optimizer: "AdamW"
+  lr0: 0.0005
+  lrf: 0.01
+  workers: 0
+  momentum: 0.937   # ✅ ADD THIS
+  weight_decay: 0.0005
+  warmup_epochs: 5.0
 
-  # Fixed scale (no multi-scale to avoid inconsistent mask sizes)
-  scales:
-    - 1.0
+  amp: true                 # Mixed precision
 
-# Class Weights (for imbalanced dataset)
-class_weights:
-  0: 1.0      # Normal cell:     6330 samples → weight 1.0x
-  1: 9.0      # Macrocyte:       689 samples → weight 9.0x (6330/689)
-  2: 13.7     # Microcyte:       461 samples → weight 13.7x (6330/461)
-  3: 1.8      # Spherocyte:      3449 samples → weight 1.8x
-  4: 2.3      # Target cell:     2753 samples → weight 2.3x
-  5: 3.2      # Stomatocyte:     1996 samples → weight 3.2x
-  6: 3.0      # Ovalocyte:       2140 samples → weight 3.0x
-  7: 20.6     # Teardrop:        307 samples → weight 20.6x (6330/307)
-  8: 8.1      # Burr cell:       785 samples → weight 8.1x
-  9: 7.1      # Schistocyte:     897 samples → weight 7.1x
-  10: 6.0     # Hypochromia:     1063 samples → weight 6.0x
-  11: 6.0     # Elliptocyte:     1052 samples → weight 6.0x
+  # Loss weights (default YOLO is already strong)
+  box: 7.5
+  cls: 2.0
+  dfl: 1.5
 
-# Augmentation Settings - REDUCED for cleaner mask boundaries
+  # Multi-scale training (IMPORTANT)
+  multi_scale: true
+
+  # Mosaic scheduling
+  close_mosaic: 20
+
+# -------- AUGMENTATION --------
 augmentation:
-  hsv_h: 0.01      # Minimal HSV-Hue augmentation
-  hsv_s: 0.3        # Minimal HSV-Saturation augmentation
-  hsv_v: 0.2        # Minimal HSV-Value augmentation
-  degrees: 15.0      # No rotation (cells have preferred orientation)
-  translate: 0.05   # Minimal translation
-  scale: 0.2        # Minimal scaling variation
-  shear: 0.5       # No shear
-  flipud: 0.5       # No vertical flip
-  fliplr: 0.5       # Horizontal flip only
-  mosaic: 0.0       # DISABLED - causes inconsistent mask sizes
-  mixup: 0.0       # DISABLED - causes confusion
-  copy_paste: 0.0  # DISABLED - causes duplicate annotations
+  hsv_h: 0.015
+  hsv_s: 0.6
+  hsv_v: 0.4
 
-# Output Settings
+  degrees: 10.0
+  translate: 0.1
+  scale: 0.5
+  shear: 0.0
+
+  fliplr: 0.5
+  flipud: 0.0
+
+  mosaic: 1.0               # VERY IMPORTANT for dense RBC scenes
+  mixup: 0.15              # Helps generalization
+  copy_paste: 0.0
+
+# -------- INFERENCE (CRITICAL FOR OVERLAP) --------
+inference:
+  conf_thres: 0.15          # LOW → higher recall
+  iou_thres: 0.35           # LOW → keep overlapping cells
+  max_det: 1500             # Capture all RBCs
+  agnostic_nms: true        # Prevent class suppression
+
+  # Test-time augmentation (BOOST ACCURACY)
+  augment: true
+
+# -------- OUTPUT --------
 output:
   project: "runs/segment"
   name: "train"
-  save_period: 50   # Save checkpoint every N epochs
-  save_json: true   # Save results to JSON
-  plots: true       # Save training plots
-  save_txt: true    # Save predictions to text files
-  save_conf: true   # Save confidence scores
+  save_period: 50
+  plots: true
+  save_txt: true
+  save_conf: true
 
-# Inference Settings - OPTIMIZED for maximum cell detection
-inference:
-  conf_thres: 0.15   # Lower threshold to detect more cells (0.15 = 15%, lower = more cells)
-  iou_thres: 0.35  # IoU threshold for NMS (lower = keeps more overlapping cells)
-  max_det: 1000     # Increased max detections to capture all cells
-  imgsz: 896         # Same as training for consistency
-  agnostic_nms: true  # Class-agnostic NMS for better overlap handling
-  retina_masks: false # Use raw masks (not expanded)
-  
-  # Multi-scale detection settings
-  multi_scale:
-    enabled: true     # Disable multi-scale to avoid duplicate detections
-    scales: [640, 768, 896, 1024]  # Image sizes to try
-    merge_method: "nms"  # How to merge detections from different scales
-  
-  # Secondary detection pass - ENABLE for more cells
-  secondary_pass:
-    enabled: true     # Enable secondary pass to catch missed cells
-    conf_thres: 0.10  # Lower threshold for second pass to find more cells
-    iou_thres: 0.2  # Lower IoU for overlapping cells
-    coverage_threshold: 0.2  # Lower coverage threshold to trigger second pass more often
-  
-  # Mask refinement
-  mask_refinement:
-    enabled: true     # Enable mask clipping to bboxes
-    morphological: true  # Apply morphological cleanup
-    min_mask_area: 50    # Minimum mask area (pixels)
-  
-  # Confidence boosting
-  confidence_boost:
-    enabled: true     # Enable confidence boosting
-    fill_ratio_boost: true  # Boost based on mask fill ratio
-    min_fill_ratio: 0.25   # Minimum fill ratio for boost
-    max_boost: 2.5         # Maximum boost multiplier
-  
-  # Watershed separation for clumped cells - DISABLED
-  watershed:
-    enabled: false     # Disabled watershed separation
-
-# Class Names (13 RBC types)
+# -------- CLASS NAMES --------
 class_names:
   0: "Normal cell"
   1: "Macrocyte"
@@ -136,18 +93,3 @@ class_names:
   9: "Schistocyte"
   10: "Hypochromia"
   11: "Elliptocyte"
-
-# Colors for visualization (BGR format)
-colors:
-  0: [0, 255, 0]    # Green - Normal
-  1: [255, 0, 0]    # Blue - Macrocyte
-  2: [0, 0, 255]    # Red - Microcyte
-  3: [255, 255, 0]  # Cyan - Spherocyte
-  4: [0, 255, 255]  # Yellow - Target cell
-  5: [255, 0, 255]  # Magenta - Stomatocyte
-  6: [128, 0, 128]  # Purple - Ovalocyte
-  7: [0, 128, 128]  # Teal - Teardrop
-  8: [128, 128, 0]  # Olive - Burr cell
-  9: [0, 0, 128]    # Maroon - Schistocyte
-  10: [255, 128, 0]  # Orange - Hypochromia
-  11: [128, 0, 255]  # Violet - Elliptocyte

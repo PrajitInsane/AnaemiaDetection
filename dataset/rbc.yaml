@@ -3,20 +3,5 @@ train: images/train
 val: images/val
 test: images/test_unlabeled
 
-# Explicit for segmentation
-task: segment
-nc: 12
-names:
-  0: Normal cell
-  1: Macrocyte
-  2: Microcyte
-  3: Spherocyte
-  4: Target cell
-  5: Stomatocyte
-  6: Ovalocyte
-  7: Teardrop
-  8: Burr cell
-  9: Schistocyte
-  10: Hypochromia
-  11: Elliptocyte
-
+nc: 1
+names: ["RBC"]
