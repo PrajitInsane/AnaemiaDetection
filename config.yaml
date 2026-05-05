@@ -1,48 +1,41 @@
 # ===============================
-# RBC DETECTION - MAX ACCURACY CONFIG
+# RBC DETECTION - MAX RECALL CONFIG 🔥
 # ===============================
 
-# -------- DATASET --------
 dataset:
   path: "/workspace/dataset"
   train: "images/train"
   val: "images/val"
   yaml: "rbc.yaml"
 
-# -------- MODEL --------
 model:
-  name: "yolov8x.pt"        # BEST detection model (not segmentation)
-  imgsz: 896                # High resolution for small RBCs
+  name: "yolov8x.pt"
+  imgsz: 1024          # 🔥 bigger = better small cell detection
   pretrained: true
   device: 0
 
-# -------- TRAINING --------
 training:
   epochs: 350
   batch: 16
   patience: 100
+  workers: 0
   optimizer: "AdamW"
   lr0: 0.0005
   lrf: 0.01
-  workers: 0
-  momentum: 0.937   # ✅ ADD THIS
+  momentum: 0.937
   weight_decay: 0.0005
   warmup_epochs: 5.0
 
-  amp: true                 # Mixed precision
+  amp: true
 
-  # Loss weights (default YOLO is already strong)
-  box: 7.5
-  cls: 2.0
+  # 🔥 LOSS (IMPORTANT CHANGE)
+  box: 10.0        # ↑ focus on localization
+  cls: 0.2         # ↓ almost ignore classification
   dfl: 1.5
 
-  # Multi-scale training (IMPORTANT)
   multi_scale: true
-
-  # Mosaic scheduling
   close_mosaic: 20
 
-# -------- AUGMENTATION --------
 augmentation:
   hsv_h: 0.015
   hsv_s: 0.6
@@ -56,40 +49,26 @@ augmentation:
   fliplr: 0.5
   flipud: 0.0
 
-  mosaic: 1.0               # VERY IMPORTANT for dense RBC scenes
-  mixup: 0.15              # Helps generalization
+  mosaic: 1.0      # 🔥 KEEP (very important)
+  mixup: 0.2       # 🔥 slightly higher for generalization
   copy_paste: 0.0
 
-# -------- INFERENCE (CRITICAL FOR OVERLAP) --------
+# 🔥 MOST IMPORTANT SECTION
 inference:
-  conf_thres: 0.15          # LOW → higher recall
-  iou_thres: 0.35           # LOW → keep overlapping cells
-  max_det: 1500             # Capture all RBCs
-  agnostic_nms: true        # Prevent class suppression
+  conf_thres: 0.05     # 🔥 MASSIVE recall boost
+  iou_thres: 0.25      # 🔥 keep overlapping cells
+  max_det: 3000        # 🔥 capture dense RBCs
+  agnostic_nms: true
 
-  # Test-time augmentation (BOOST ACCURACY)
   augment: true
 
-# -------- OUTPUT --------
 output:
-  project: "runs/segment"
+  project: "runs/detect"
   name: "train"
   save_period: 50
   plots: true
   save_txt: true
   save_conf: true
 
-# -------- CLASS NAMES --------
 class_names:
-  0: "Normal cell"
-  1: "Macrocyte"
-  2: "Microcyte"
-  3: "Spherocyte"
-  4: "Target cell"
-  5: "Stomatocyte"
-  6: "Ovalocyte"
-  7: "Teardrop"
-  8: "Burr cell"
-  9: "Schistocyte"
-  10: "Hypochromia"
-  11: "Elliptocyte"
+  0: "RBC"   # 🔥 SINGLE CLASS (important)

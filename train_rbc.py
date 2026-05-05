@@ -35,7 +35,6 @@ def get_model(config):
 
     return model
 
-
 # -------- TRAIN --------
 def train_model(model, config):
 
@@ -45,7 +44,7 @@ def train_model(model, config):
     train_cfg = config["training"]
 
     print("\n" + "="*60)
-    print("🚀 TRAINING YOLO DETECTOR (RBC ONLY)")
+    print(" TRAINING YOLO DETECTOR (RBC ONLY)")
     print("="*60)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -53,20 +52,13 @@ def train_model(model, config):
     name = f"{config['output']['name']}_{timestamp}"
 
     results = model.train(
-
-        # -------- DATA --------
         data=yaml_path,
-
-        # -------- CORE --------
         imgsz=config["model"]["imgsz"],
         epochs=train_cfg["epochs"],
         batch=train_cfg["batch"],
         patience=train_cfg["patience"],
 
-        # -------- SINGLE CLASS (CRITICAL) --------
-        single_cls=True,
-
-        # -------- OPTIMIZER --------
+        single_cls=True,           # detect single class only
         optimizer=train_cfg["optimizer"],
         lr0=train_cfg["lr0"],
         lrf=train_cfg["lrf"],
@@ -74,12 +66,11 @@ def train_model(model, config):
         weight_decay=train_cfg["weight_decay"],
         warmup_epochs=train_cfg["warmup_epochs"],
 
-        # -------- LOSS --------
-        box=train_cfg["box"],
-        cls=0.5,   # 🔥 reduce classification importance
-        dfl=train_cfg["dfl"],
+        # 🔥 focus on boxes
+        box=train_cfg.get("box", 10.0),
+        cls=0.2,
+        dfl=train_cfg.get("dfl", 1.5),
 
-        # -------- AUGMENTATION --------
         hsv_h=config["augmentation"]["hsv_h"],
         hsv_s=config["augmentation"]["hsv_s"],
         hsv_v=config["augmentation"]["hsv_v"],
@@ -92,25 +83,20 @@ def train_model(model, config):
         mosaic=config["augmentation"]["mosaic"],
         mixup=config["augmentation"]["mixup"],
 
-        # -------- PERFORMANCE --------
         close_mosaic=train_cfg["close_mosaic"],
         amp=train_cfg["amp"],
         workers=train_cfg.get("workers", 4),
 
-        # -------- OUTPUT --------
-        project=project,
-        name=name,
+        project=config["output"]["project"],
+        name=f"{config['output']['name']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
         save=True,
         save_period=config["output"]["save_period"],
         plots=config["output"]["plots"],
 
-        # -------- DEVICE --------
         device=config["model"]["device"],
-
-        verbose=True,
+        verbose=True
     )
-
-    print("\n✅ Training Complete")
+    print("\n Training Complete")
 
     # -------- METRICS --------
     metrics = results.box
@@ -120,7 +106,7 @@ def train_model(model, config):
     precision = float(metrics.p.mean())
     recall = float(metrics.r.mean())
 
-    print("\n📊 FINAL METRICS")
+    print("\n FINAL METRICS")
     print(f"mAP50-95: {map50_95:.4f}")
     print(f"mAP50: {map50:.4f}")
     print(f"Precision: {precision:.4f}")
@@ -149,7 +135,7 @@ def validate_model(model, config):
 
     metrics = results.box
 
-    print("\n📊 VALIDATION METRICS")
+    print("\n VALIDATION METRICS")
     print(f"mAP50-95: {float(metrics.map):.4f}")
     print(f"mAP50: {float(metrics.map50):.4f}")
     print(f"Precision: {float(metrics.p.mean()):.4f}")
@@ -176,9 +162,9 @@ def main():
     validate_model(model, config)
 
     elapsed = time.time() - start_time
-    print(f"\n⏱ Total time: {elapsed/3600:.2f} hours")
+    print(f"\n Total time: {elapsed/3600:.2f} hours")
 
-    print("\n🔥 FINAL OUTPUT:")
+    print("\n FINAL OUTPUT:")
     print(f"Best weights: {save_dir}/weights/best.pt")
 
 

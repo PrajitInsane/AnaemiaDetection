@@ -1,247 +1,136 @@
 import torch
-import numpy as np
 import os
+import torch.nn as nn
+import numpy as np
+from torch.utils.data import DataLoader
+from sklearn.metrics import classification_report, confusion_matrix
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from torchvision import transforms
-from torch.utils.data import DataLoader, WeightedRandomSampler
-from sklearn.metrics import classification_report, confusion_matrix
+from dataset import RBCDataset, get_sampler, CLASS_MAP
+from model import RBCEnsembleClassifier  # your ensemble model
 
-from model import RBCClassifier
-from dataset import RBCDataset
+# -------- WEIGHTED FOCAL LOSS --------
+class WeightedFocalLoss(nn.Module):
+    def __init__(self, class_weights, gamma=2, smoothing=0.1):
+        super().__init__()
+        self.gamma = gamma
+        self.smoothing = smoothing
+        self.register_buffer("class_weights", class_weights)
 
-# -------- CLASS MAP --------
-CLASS_MAP = {
-    "Normal cell": 0,
-    "Macrocyte": 1,
-    "Microcyte": 2,
-    "Spherocyte": 3,
-    "Target cell": 4,
-    "Stomatocyte": 5,
-    "Ovalocyte": 6,
-    "Teardrop": 7,
-    "Burr cell": 8,
-    "Schistocyte": 9,
-    "Hypochromia": 10,
-    "Elliptocyte": 11
-}
-
-NUM_CLASSES = len(CLASS_MAP)
-
-# -------- LOAD DATA --------
-def load_paths_and_labels(root_dir):
-    image_paths = []
-    labels = []
-
-    for class_name, class_id in CLASS_MAP.items():
-        class_folder = os.path.join(root_dir, class_name)
-
-        if not os.path.exists(class_folder):
-            print(f"⚠️ Missing folder: {class_name}")
-            continue
-
-        for img_name in os.listdir(class_folder):
-            if img_name.endswith(".jpg") or img_name.endswith(".png"):
-                image_paths.append(os.path.join(class_folder, img_name))
-                labels.append(class_id)
-
-    return image_paths, labels
-
-
-# -------- CLASS WEIGHTS --------
-def compute_class_weights(labels):
-    labels_np = np.array(labels)
-
-    class_counts = np.bincount(labels_np, minlength=NUM_CLASSES)
-    class_counts[class_counts == 0] = 1
-
-    weights = class_counts.sum() / (NUM_CLASSES * class_counts)
-    weights = weights / weights.mean()
-
-    return torch.tensor(weights, dtype=torch.float)
-
-
-# -------- SAMPLER --------
-def get_sampler(labels):
-    labels_np = np.array(labels)
-
-    class_counts = np.bincount(labels_np, minlength=NUM_CLASSES)
-    class_counts[class_counts == 0] = 1
-
-    class_weights = 1.0 / class_counts
-    sample_weights = class_weights[labels_np]
-
-    return WeightedRandomSampler(sample_weights, len(sample_weights))
-
-
-# -------- TRAIN --------
-def train():
-
-    train_dir = "/home/b220467cs/FinalYearProject/RBC/train"
-    val_dir = "/home/b220467cs/FinalYearProject/RBC/val"
-
-    train_paths, train_labels = load_paths_and_labels(train_dir)
-    val_paths, val_labels = load_paths_and_labels(val_dir)
-
-    print("Classes:", CLASS_MAP)
-    print("Train samples:", len(train_paths))
-    print("Val samples:", len(val_paths))
-
-    # -------- TRANSFORMS --------
-    transform = transforms.Compose([
-        transforms.ToPILImage(),
-        transforms.Resize((224, 224)),
-        transforms.ToTensor(),
-        transforms.Normalize([0.485, 0.456, 0.406],
-                             [0.229, 0.224, 0.225])
-    ])
-
-    train_dataset = RBCDataset(train_paths, train_labels, transform)
-    val_dataset = RBCDataset(val_paths, val_labels, transform)
-
-    sampler = get_sampler(train_labels)
-
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=16,
-        sampler=sampler,
-        num_workers=2,
-        pin_memory=True
-    )
-
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=16,
-        shuffle=False
-    )
-
-    class_weights = compute_class_weights(train_labels)
-    print("Class weights:", class_weights)
-
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print("Using device:", device)
-
-    model = RBCClassifier(num_classes=NUM_CLASSES).to(device)
-
-    criterion = torch.nn.CrossEntropyLoss(weight=class_weights.to(device))
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
-
-    # -------- TRAIN SETTINGS --------
-    EPOCHS = 30
-    PATIENCE = 7
-
-    best_acc = 0
-    patience_counter = 0
-
-    best_model_path = "best_cnn_model.pt"
-
-    idx_to_class = {v: k for k, v in CLASS_MAP.items()}
-    class_names = [idx_to_class[i] for i in range(NUM_CLASSES)]
-
-    for epoch in range(EPOCHS):
-
-        # ===== TRAIN =====
-        model.train()
-        train_loss = 0
-
-        for imgs, morph, labels in train_loader:
-            imgs = imgs.to(device)
-            morph = morph.to(device)
-            labels = labels.to(device)
-
-            optimizer.zero_grad()
-            outputs = model(imgs, morph)
-            loss = criterion(outputs, labels)
-
-            loss.backward()
-            optimizer.step()
-
-            train_loss += loss.item()
-
-        avg_train_loss = train_loss / len(train_loader)
-
-        # ===== VALIDATION =====
-        model.eval()
-        val_loss = 0
-
-        all_preds = []
-        all_labels = []
-
+    def forward(self, logits, targets):
+        num_classes = logits.size(1)
         with torch.no_grad():
-            for imgs, morph, labels in val_loader:
-                imgs = imgs.to(device)
-                morph = morph.to(device)
-                labels = labels.to(device)
+            true_dist = torch.zeros_like(logits)
+            true_dist.fill_(self.smoothing / (num_classes - 1))
+            true_dist.scatter_(1, targets.unsqueeze(1), 1 - self.smoothing)
 
+        log_probs = torch.log_softmax(logits, dim=1)
+        probs = torch.exp(log_probs)
+        sample_weights = self.class_weights[targets].unsqueeze(1)
+        loss = -true_dist * ((1 - probs) ** self.gamma) * log_probs * sample_weights
+        return loss.sum(dim=1).mean()
+
+# -------- CONFUSION MATRIX --------
+def save_cm(cm, names, path):
+    cm = cm.astype(float)/cm.sum(axis=1, keepdims=True)
+    plt.figure(figsize=(10,8))
+    sns.heatmap(cm, annot=True, fmt=".2f", cmap="Blues", xticklabels=names, yticklabels=names)
+    plt.xlabel("Predicted"); plt.ylabel("True")
+    plt.tight_layout(); plt.savefig(path); plt.close()
+
+# -------- TRAINING FUNCTION --------
+def train():
+    train_dir = "/home/b220467cs/FinalYearProject/RBC/train"
+    val_dir   = "/home/b220467cs/FinalYearProject/RBC/val"
+
+    # Load image paths & labels
+    train_paths = []
+    train_labels = []
+    val_paths = []
+    val_labels = []
+
+    for cname, cid in CLASS_MAP.items():
+        tdir = f"{train_dir}/{cname}"
+        vdir = f"{val_dir}/{cname}"
+
+        if os.path.exists(tdir):
+            for f in os.listdir(tdir):
+                if f.endswith((".jpg",".png")):
+                    train_paths.append(f"{tdir}/{f}")
+                    train_labels.append(cid)
+
+        if os.path.exists(vdir):
+            for f in os.listdir(vdir):
+                if f.endswith((".jpg",".png")):
+                    val_paths.append(f"{vdir}/{f}")
+                    val_labels.append(cid)
+
+    print("Train:", len(train_paths), "Val:", len(val_paths))
+
+    # Datasets
+    train_dataset = RBCDataset(train_paths, train_labels)
+    val_dataset   = RBCDataset(val_paths, val_labels)
+
+    # DataLoaders
+    sampler = get_sampler(train_labels)
+    train_loader = DataLoader(train_dataset, batch_size=16, sampler=sampler)
+    val_loader   = DataLoader(val_dataset, batch_size=16)
+
+    # Device & model
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = RBCEnsembleClassifier(len(CLASS_MAP)).to(device)
+
+    # Loss, optimizer, scheduler
+    class_weights = torch.tensor([1/len(train_labels)]*len(CLASS_MAP)).to(device)
+    criterion = WeightedFocalLoss(class_weights)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=30)
+    scaler = torch.amp.GradScaler()
+
+    best_acc = 0; patience = 10; patience_counter = 0
+    idx2cls = {v:k for k,v in CLASS_MAP.items()}
+
+    for epoch in range(50):
+        model.train(); train_loss=0
+        for imgs, morph, labels in train_loader:
+            imgs, morph, labels = imgs.to(device), morph.to(device), labels.to(device)
+            optimizer.zero_grad()
+            with torch.amp.autocast("cuda"):
                 outputs = model(imgs, morph)
                 loss = criterion(outputs, labels)
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
+            train_loss += loss.item()
+        scheduler.step()
 
-                val_loss += loss.item()
+        # Validation
+        model.eval(); preds, trues = [], []
+        with torch.no_grad():
+            for imgs, morph, labels in val_loader:
+                imgs, morph, labels = imgs.to(device), morph.to(device), labels.to(device)
+                outputs = model(imgs, morph)
+                p = torch.argmax(outputs, 1)
+                preds.extend(p.cpu().numpy()); trues.extend(labels.cpu().numpy())
+        preds, trues = np.array(preds), np.array(trues)
+        acc = (preds==trues).mean()*100
+        print(f"Epoch {epoch+1} | Acc: {acc:.2f}%")
 
-                preds = torch.argmax(outputs, dim=1)
-
-                all_preds.extend(preds.cpu().numpy())
-                all_labels.extend(labels.cpu().numpy())
-
-        avg_val_loss = val_loss / len(val_loader)
-
-        all_preds = np.array(all_preds)
-        all_labels = np.array(all_labels)
-
-        accuracy = (all_preds == all_labels).mean() * 100
-
-        print(f"\nEpoch [{epoch+1}/{EPOCHS}]")
-        print(f"Train Loss: {avg_train_loss:.4f}")
-        print(f"Val Loss: {avg_val_loss:.4f}")
-        print(f"Val Accuracy: {accuracy:.2f}%")
-
-        # ===== SAVE BEST =====
-        if accuracy > best_acc:
-            best_acc = accuracy
-            patience_counter = 0
-
-            torch.save(model.state_dict(), best_model_path)
-            print(f"✅ Best model saved ({best_acc:.2f}%)")
-
-            # ---- Save classification report ----
-            report = classification_report(
-                all_labels,
-                all_preds,
-                target_names=class_names,
-                digits=4
-            )
-
-            with open("best_classification_report.txt", "w") as f:
-                f.write(report)
-
-            # ---- Save confusion matrix image ----
-            cm = confusion_matrix(all_labels, all_preds)
-
-            plt.figure(figsize=(10, 8))
-            sns.heatmap(cm, annot=True, fmt='d',
-                        xticklabels=class_names,
-                        yticklabels=class_names)
-            plt.xlabel("Predicted")
-            plt.ylabel("Actual")
-            plt.title("Confusion Matrix (Best Model)")
-            plt.tight_layout()
-            plt.savefig("best_confusion_matrix.png")
-            plt.close()
-
+        if acc > best_acc:
+            best_acc = acc; patience_counter = 0
+            torch.save(model.state_dict(), "best_ensemble_model.pt")
+            report = classification_report(trues, preds, target_names=[idx2cls[i] for i in range(len(CLASS_MAP))], digits=4)
+            with open("best_ensemble_report.txt","w") as f: f.write(report)
+            cm = confusion_matrix(trues, preds)
+            save_cm(cm, [idx2cls[i] for i in range(len(CLASS_MAP))], "best_ensemble_cm.png")
+            print("Best model updated")
         else:
             patience_counter += 1
-            print(f"⏳ No improvement ({patience_counter}/{PATIENCE})")
+        if patience_counter >= patience:
+            print("Early stopping"); break
 
-        # ===== EARLY STOPPING =====
-        if patience_counter >= PATIENCE:
-            print("🛑 Early stopping triggered!")
-            break
+    print("Final Best Accuracy:", best_acc)
 
-    print(f"\n🔥 FINAL BEST ACCURACY: {best_acc:.2f}%")
-    print("Training complete.")
-
-
-# -------- MAIN --------
-if __name__ == "__main__":
+if __name__=="__main__":
     train()
